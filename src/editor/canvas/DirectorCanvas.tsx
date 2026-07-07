@@ -1,4 +1,4 @@
-import { GizmoHelper, GizmoViewport, Grid, OrbitControls, PerspectiveCamera } from "@react-three/drei";
+import { GizmoHelper, GizmoViewport, Grid, OrbitControls, OrthographicCamera, PerspectiveCamera } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 import {
   Suspense,
@@ -8,7 +8,9 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MutableRefObject,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { Euler, Matrix4, PerspectiveCamera as ThreePerspectiveCamera, Quaternion, Spherical, Vector3 } from "three";
 import type { Object3D } from "three";
@@ -17,7 +19,7 @@ import { clearViewportCaptureHandler, setViewportCaptureHandler } from "../io/ca
 import { buildScreenshotMeta, type ScreenshotResult } from "../io/screenshotExport";
 import { useDirectorStore, type CameraShotSnapshot } from "../store/directorStore";
 import { DEFAULT_DIRECTOR_CAMERA_VIEW_SNAPSHOT, getCameraViewSnapshotFromShot } from "../schema/cameraGeometry";
-import type { DirectorObject, DirectorTransform, SceneSettings } from "../schema/directorProject";
+import type { DirectorCameraShot, DirectorObject, DirectorTransform, SceneSettings } from "../schema/directorProject";
 import { getGroundedLabelY } from "../runtime/mannequin/bodyTypes";
 import { getUE4GroundedLabelY } from "../runtime/ue4Mannequin/ue4MannequinRig";
 import { SceneRoot } from "./SceneRoot";
@@ -28,8 +30,6 @@ import { getViewportAspectFrameRect, type ViewportSafeAreaInsets } from "./viewp
 
 export const DEFAULT_DIRECTOR_VIEW_SNAPSHOT: CameraShotSnapshot = DEFAULT_DIRECTOR_CAMERA_VIEW_SNAPSHOT;
 const VIEWPORT_FRAME_PADDING = 40;
-const VIEWPORT_TOOLBAR_BOTTOM_OFFSET = 40;
-const DEFAULT_VIEWPORT_TOOLBAR_HEIGHT = 44;
 const GIZMO_AXIS_COLORS: [string, string, string] = ["#E56C5B", "#6CDB7A", "#7AA7FF"];
 const GIZMO_VIEWPORT_SCALE = 25;
 const GIZMO_HIT_LAYER_SIZE = 80;
@@ -64,6 +64,21 @@ type ViewportCaptureLabel = {
   worldPosition: Vector3;
 };
 type ViewportCaptureFrameRect = NonNullable<ReturnType<typeof getViewportAspectFrameRect>>;
+type ViewportPaneMode = "director" | "camera";
+type DirectorProjectionMode = "perspective" | "orthographic";
+
+const DIRECTOR_VIEW_PRESETS: Array<{
+  id: string;
+  label: string;
+  direction: [number, number, number];
+}> = [
+  { id: "front", label: "\u524d", direction: [0, 0, 1] },
+  { id: "back", label: "\u540e", direction: [0, 0, -1] },
+  { id: "left", label: "\u5de6", direction: [-1, 0, 0] },
+  { id: "right", label: "\u53f3", direction: [1, 0, 0] },
+  { id: "top", label: "\u9876", direction: [0, 1, 0] },
+  { id: "bottom", label: "\u5e95", direction: [0, -1, 0] },
+];
 
 export function shouldRenderViewportGrid(hasPanorama: boolean, snapToGrid: boolean) {
   return true;
@@ -582,67 +597,123 @@ function ViewportGizmoOverlay({
   );
 }
 
-export function DirectorCanvas() {
-  const viewMode = useDirectorStore((state) => state.viewMode);
+function DirectorViewControls({
+  onProjectionModeChange,
+  onSelectDirection,
+  projectionMode,
+}: {
+  onProjectionModeChange: (mode: DirectorProjectionMode) => void;
+  onSelectDirection: (direction: [number, number, number]) => void;
+  projectionMode: DirectorProjectionMode;
+}) {
+  return (
+    <div className="viewport-view-controls" aria-label="导演视角切换" role="group">
+      <button
+        className={`viewport-view-control${projectionMode === "perspective" ? " is-active" : ""}`}
+        type="button"
+        onClick={() => onProjectionModeChange("perspective")}
+      >
+        透视
+      </button>
+      <button
+        className={`viewport-view-control${projectionMode === "orthographic" ? " is-active" : ""}`}
+        type="button"
+        onClick={() => onProjectionModeChange("orthographic")}
+      >
+        正交
+      </button>
+      {DIRECTOR_VIEW_PRESETS.map((preset) => (
+        <button
+          key={preset.id}
+          className="viewport-view-control"
+          type="button"
+          onClick={() => onSelectDirection(preset.direction)}
+        >
+          {preset.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function CameraViewSelector({
+  activeCameraId,
+  cameras,
+  onSelectCamera,
+}: {
+  activeCameraId: string | null;
+  cameras: DirectorCameraShot[];
+  onSelectCamera: (cameraId: string) => void;
+}) {
+  const activeCamera = cameras.find((camera) => camera.id === activeCameraId) ?? cameras[0];
+
+  return (
+    <label className="viewport-camera-selector">
+      <span>机位</span>
+      <select
+        aria-label="选择机位"
+        disabled={cameras.length === 0}
+        value={activeCamera?.id ?? ""}
+        onChange={(event) => onSelectCamera(event.currentTarget.value)}
+      >
+        {cameras.map((camera) => (
+          <option key={camera.id} value={camera.id}>
+            {camera.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function DirectorCanvasPane({
+  active,
+  captureEnabled = false,
+  onActivate,
+  paneMode,
+  showGizmo = false,
+  testId,
+  title,
+  viewportCameraSnapshotRef: externalViewportCameraSnapshotRef,
+}: {
+  active: boolean;
+  captureEnabled?: boolean;
+  onActivate: () => void;
+  paneMode: ViewportPaneMode;
+  showGizmo?: boolean;
+  testId: string;
+  title: string;
+  viewportCameraSnapshotRef?: MutableRefObject<CameraShotSnapshot>;
+}) {
+  const viewMode = paneMode;
   const openSceneInspector = useDirectorStore((state) => state.openSceneInspector);
   const sceneSettings = useDirectorStore((state) => state.project.scene);
   const assets = useDirectorStore((state) => state.project.assets);
   const panoramaAssetId = useDirectorStore((state) => state.project.panoramaAssetId);
-  const activeCamera = useDirectorStore((state) =>
-    state.project.cameras.find((item) => item.id === state.project.activeCameraId)
-  );
+  const cameras = useDirectorStore((state) => state.project.cameras);
+  const activeCameraId = useDirectorStore((state) => state.project.activeCameraId);
+  const setActiveCamera = useDirectorStore((state) => state.setActiveCamera);
+  const activeCamera = cameras.find((item) => item.id === activeCameraId);
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
-  const toolbarRef = useRef<HTMLDivElement | null>(null);
-  const viewportCameraSnapshotRef = useRef<CameraShotSnapshot>(DEFAULT_DIRECTOR_VIEW_SNAPSHOT);
+  const localViewportCameraSnapshotRef = useRef<CameraShotSnapshot>(DEFAULT_DIRECTOR_VIEW_SNAPSHOT);
+  const viewportCameraSnapshotRef = externalViewportCameraSnapshotRef ?? localViewportCameraSnapshotRef;
   const [directorViewSnapshot, setDirectorViewSnapshot] = useState(DEFAULT_DIRECTOR_VIEW_SNAPSHOT);
-  const [toolbarHeight, setToolbarHeight] = useState(DEFAULT_VIEWPORT_TOOLBAR_HEIGHT);
+  const [directorProjectionMode, setDirectorProjectionMode] = useState<DirectorProjectionMode>("perspective");
   const hasPanorama = Boolean(panoramaAssetId);
   const panoramaAsset = assets.find((item) => item.id === panoramaAssetId);
   const showViewportGrid = shouldRenderViewportGrid(hasPanorama, sceneSettings.snapToGrid);
   const activeCameraView = activeCamera ? getCameraViewSnapshotFromShot(activeCamera) : undefined;
-  const viewportAspectRatio = useDirectorStore((state) => state.viewportAspectRatio);
+  const viewportAspectRatio = useDirectorStore((state) =>
+    paneMode === "camera" ? state.cameraViewportAspectRatio : state.directorViewportAspectRatio
+  );
   const viewportRuleOfThirdsEnabled = useDirectorStore((state) => state.viewportRuleOfThirdsEnabled);
-  const viewportPanelsCollapsed = useDirectorStore((state) => state.viewportPanelsCollapsed);
-  const setViewMode = useDirectorStore((state) => state.setViewMode);
   const setViewportRuleOfThirdsEnabled = useDirectorStore((state) => state.setViewportRuleOfThirdsEnabled);
   const visibleViewportSnapshot =
     viewMode === "camera" && activeCameraView ? activeCameraView : directorViewSnapshot;
-  const viewportSafeAreaInsets: ViewportSafeAreaInsets = viewportPanelsCollapsed
-    ? { left: 0, right: 0, top: 0, bottom: 0 }
-    : { left: LEFT_PANEL_WIDTH, right: RIGHT_PANEL_WIDTH, top: 0, bottom: 0 };
-  const gizmoRightOffset = viewportPanelsCollapsed ? GIZMO_EDGE_PADDING : RIGHT_PANEL_WIDTH + GIZMO_EDGE_PADDING;
+  const viewportSafeAreaInsets: ViewportSafeAreaInsets = { left: 0, right: 0, top: 0, bottom: 0 };
+  const gizmoRightOffset = GIZMO_EDGE_PADDING;
 
-  useLayoutEffect(() => {
-    const element = toolbarRef.current;
-    if (!element) return;
 
-    const updateHeight = () => {
-      const nextHeight = Math.max(element.offsetHeight, DEFAULT_VIEWPORT_TOOLBAR_HEIGHT);
-      setToolbarHeight((currentHeight) => (currentHeight === nextHeight ? currentHeight : nextHeight));
-    };
-
-    updateHeight();
-
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", updateHeight);
-      return () => {
-        window.removeEventListener("resize", updateHeight);
-      };
-    }
-
-    const resizeObserver = new ResizeObserver(updateHeight);
-    resizeObserver.observe(element);
-    window.addEventListener("resize", updateHeight);
-
-    return () => {
-      resizeObserver.disconnect();
-      window.removeEventListener("resize", updateHeight);
-    };
-  }, []);
-
-  function getViewportCameraSnapshot(): CameraShotSnapshot {
-    return viewportCameraSnapshotRef.current;
-  }
 
   function updateDirectorViewSnapshot(snapshot: CameraShotSnapshot) {
     viewportCameraSnapshotRef.current = snapshot;
@@ -652,18 +723,36 @@ export function DirectorCanvas() {
   }
 
   function updateViewportGizmoSnapshot(snapshot: CameraShotSnapshot) {
-    if (viewMode !== "director") {
-      setViewMode("director");
-    }
     updateDirectorViewSnapshot(snapshot);
   }
 
-  const aspectOverlayBottomPadding =
-    VIEWPORT_FRAME_PADDING + VIEWPORT_TOOLBAR_BOTTOM_OFFSET + toolbarHeight;
+  function selectDirectorViewDirection(direction: [number, number, number]) {
+    updateDirectorViewSnapshot(getViewportSnapshotFromGizmoDirection(visibleViewportSnapshot, new Vector3(...direction)));
+  }
+
+  const aspectOverlayBottomPadding = VIEWPORT_FRAME_PADDING;
 
   return (
-    <div className="canvas-frame">
-      <div className="director-canvas" data-testid="director-canvas">
+    <div
+      aria-label={`${title}视口`}
+      className={`canvas-frame canvas-pane-frame canvas-pane-frame-${paneMode}${active ? " is-active" : ""}`}
+      role="region"
+      tabIndex={0}
+      onFocus={onActivate}
+      onPointerDown={onActivate}
+    >
+      <div className="viewport-pane-title">{title}</div>
+      {paneMode === "director" ? (
+        <DirectorViewControls
+          onProjectionModeChange={setDirectorProjectionMode}
+          onSelectDirection={selectDirectorViewDirection}
+          projectionMode={directorProjectionMode}
+        />
+      ) : null}
+      {paneMode === "camera" ? (
+        <CameraViewSelector activeCameraId={activeCameraId} cameras={cameras} onSelectCamera={setActiveCamera} />
+      ) : null}
+      <div className="director-canvas" data-testid={testId}>
         <Canvas
           camera={{ position: DEFAULT_DIRECTOR_VIEW_SNAPSHOT.position, fov: DEFAULT_DIRECTOR_VIEW_SNAPSHOT.fov }}
           gl={{ antialias: true, preserveDrawingBuffer: true }}
@@ -697,6 +786,24 @@ export function DirectorCanvas() {
               userData={{ [HIDE_FROM_VIEWPORT_CAPTURE_KEY]: true }}
             />
           ) : null}
+          {viewMode === "director" && directorProjectionMode === "perspective" ? (
+            <PerspectiveCamera
+              fov={visibleViewportSnapshot.fov}
+              makeDefault
+              position={visibleViewportSnapshot.position}
+              onUpdate={(camera) => camera.lookAt(...visibleViewportSnapshot.target)}
+            />
+          ) : null}
+          {viewMode === "director" && directorProjectionMode === "orthographic" ? (
+            <OrthographicCamera
+              far={1000}
+              makeDefault
+              near={-1000}
+              position={visibleViewportSnapshot.position}
+              zoom={70}
+              onUpdate={(camera) => camera.lookAt(...visibleViewportSnapshot.target)}
+            />
+          ) : null}
           {viewMode === "director" ? (
             <OrbitControls
               ref={controlsRef}
@@ -709,7 +816,7 @@ export function DirectorCanvas() {
                 const target = event?.target?.target as Vector3 | undefined;
                 if (!perspectiveCamera || !target) return;
                 updateDirectorViewSnapshot({
-                  fov: perspectiveCamera.fov,
+                  fov: Number.isFinite(perspectiveCamera.fov) ? perspectiveCamera.fov : directorViewSnapshot.fov,
                   position: [perspectiveCamera.position.x, perspectiveCamera.position.y, perspectiveCamera.position.z],
                   target: [target.x, target.y, target.z],
                 });
@@ -725,14 +832,16 @@ export function DirectorCanvas() {
               onUpdate={(camera) => camera.lookAt(...activeCameraView.target)}
             />
           ) : null}
-          <CanvasCaptureBridge
-            activeCamera={activeCamera}
-            bottomPadding={aspectOverlayBottomPadding}
-            controlsRef={controlsRef}
-            safeAreaInsets={viewportSafeAreaInsets}
-            viewportAspectRatio={viewportAspectRatio}
-            viewMode={viewMode}
-          />
+          {captureEnabled ? (
+            <CanvasCaptureBridge
+              activeCamera={activeCamera}
+              bottomPadding={aspectOverlayBottomPadding}
+              controlsRef={controlsRef}
+              safeAreaInsets={viewportSafeAreaInsets}
+              viewportAspectRatio={viewportAspectRatio}
+              viewMode={viewMode}
+            />
+          ) : null}
           <Suspense fallback={null}>
             <SceneRoot />
           </Suspense>
@@ -745,12 +854,136 @@ export function DirectorCanvas() {
         safeAreaInsets={viewportSafeAreaInsets}
         showRuleOfThirds={viewportRuleOfThirdsEnabled}
       />
-      <ViewportGizmoOverlay
-        onSnapshotChange={updateViewportGizmoSnapshot}
-        rightOffset={gizmoRightOffset}
-        snapshot={visibleViewportSnapshot}
-      />
-      <ViewportToolbar getViewportCameraSnapshot={getViewportCameraSnapshot} toolbarContainerRef={toolbarRef} />
+      {showGizmo ? (
+        <ViewportGizmoOverlay
+          onSnapshotChange={updateViewportGizmoSnapshot}
+          rightOffset={gizmoRightOffset}
+          snapshot={visibleViewportSnapshot}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+export function DirectorCanvas() {
+  const viewportPanelsCollapsed = useDirectorStore((state) => state.viewportPanelsCollapsed);
+  const setViewMode = useDirectorStore((state) => state.setViewMode);
+  const [activePane, setActivePane] = useState<ViewportPaneMode>("director");
+  const [directorPanePercent, setDirectorPanePercent] = useState(50);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const splitterRef = useRef<HTMLDivElement | null>(null);
+  const pendingDirectorPanePercentRef = useRef(50);
+  const directorViewportCameraSnapshotRef = useRef<CameraShotSnapshot>(DEFAULT_DIRECTOR_VIEW_SNAPSHOT);
+
+  const activatePane = useCallback(
+    (paneMode: ViewportPaneMode) => {
+      setActivePane(paneMode);
+      setViewMode(paneMode);
+    },
+    [setViewMode]
+  );
+
+  const setSplitFromPointer = useCallback((clientX: number, clientY: number) => {
+    const frame = frameRef.current;
+    if (!frame) return;
+
+    const rect = frame.getBoundingClientRect();
+    const computedStyle = window.getComputedStyle(frame);
+    const isVerticalSplit = window.matchMedia?.("(max-width: 920px)").matches ?? false;
+    const paddingStart = Number.parseFloat(isVerticalSplit ? computedStyle.paddingTop : computedStyle.paddingLeft) || 0;
+    const paddingEnd = Number.parseFloat(isVerticalSplit ? computedStyle.paddingBottom : computedStyle.paddingRight) || 0;
+    const contentStart = (isVerticalSplit ? rect.top : rect.left) + paddingStart;
+    const contentSize = Math.max((isVerticalSplit ? rect.height : rect.width) - paddingStart - paddingEnd, 1);
+    const pointerPosition = isVerticalSplit ? clientY : clientX;
+    const nextPercent = ((pointerPosition - contentStart) / contentSize) * 100;
+    const clampedPercent = Number(Math.min(Math.max(nextPercent, 22), 78).toFixed(2));
+
+    pendingDirectorPanePercentRef.current = clampedPercent;
+    frame.style.setProperty("--director-pane-percent", `${clampedPercent}%`);
+    splitterRef.current?.setAttribute("aria-valuenow", String(Math.round(clampedPercent)));
+  }, []);
+
+  const handleSplitterPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      setSplitFromPointer(event.clientX, event.clientY);
+
+      const handlePointerMove = (moveEvent: PointerEvent) => {
+        setSplitFromPointer(moveEvent.clientX, moveEvent.clientY);
+      };
+      const handlePointerUp = () => {
+        setDirectorPanePercent(pendingDirectorPanePercentRef.current);
+        window.removeEventListener("pointermove", handlePointerMove);
+        window.removeEventListener("pointerup", handlePointerUp);
+      };
+
+      window.addEventListener("pointermove", handlePointerMove);
+      window.addEventListener("pointerup", handlePointerUp);
+    },
+    [setSplitFromPointer]
+  );
+
+  const handleSplitterKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      setDirectorPanePercent((currentPercent) => {
+        const delta = event.key === "ArrowLeft" ? -5 : 5;
+        return Math.min(Math.max(currentPercent + delta, 22), 78);
+      });
+    }
+
+    if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      setDirectorPanePercent(event.key === "Home" ? 22 : 78);
+    }
+  }, []);
+
+  const splitStyle = {
+    "--director-pane-percent": `${directorPanePercent}%`,
+  } as CSSProperties;
+
+  return (
+    <div className={`director-canvas-workbench${viewportPanelsCollapsed ? " is-sidebars-collapsed" : ""}`}>
+      <div
+        ref={frameRef}
+        className={`dual-viewport-frame${viewportPanelsCollapsed ? " is-sidebars-collapsed" : ""}`}
+        style={splitStyle}
+      >
+        <DirectorCanvasPane
+          active={activePane === "director"}
+          onActivate={() => activatePane("director")}
+          paneMode="director"
+          showGizmo
+          testId="director-canvas"
+          title="导演视角"
+          viewportCameraSnapshotRef={directorViewportCameraSnapshotRef}
+        />
+        <div
+          aria-label="调整导演视角和机位视角宽度"
+          aria-orientation="vertical"
+          aria-valuemax={78}
+          aria-valuemin={22}
+          aria-valuenow={Math.round(directorPanePercent)}
+          className="viewport-splitter"
+          ref={splitterRef}
+          role="separator"
+          tabIndex={0}
+          onKeyDown={handleSplitterKeyDown}
+          onPointerDown={handleSplitterPointerDown}
+        />
+        <DirectorCanvasPane
+          active={activePane === "camera"}
+          captureEnabled
+          onActivate={() => activatePane("camera")}
+          paneMode="camera"
+          testId="camera-canvas"
+          title="机位视角"
+        />
+      </div>
+      <div className="viewport-toolbar-dock">
+        <ViewportToolbar getViewportCameraSnapshot={() => directorViewportCameraSnapshotRef.current} />
+      </div>
     </div>
   );
 }

@@ -64,6 +64,8 @@ export interface DirectorUiState {
   directorInspectorMode: "auto" | "scene";
   transformMode: TransformMode;
   viewportAspectRatio: ViewportAspectRatio;
+  directorViewportAspectRatio: ViewportAspectRatio;
+  cameraViewportAspectRatio: ViewportAspectRatio;
   viewportRuleOfThirdsEnabled: boolean;
   viewportPanelsCollapsed: boolean;
 }
@@ -175,7 +177,7 @@ const ADDED_MODEL_WORLD_SPACING = 1.25;
 const COPY_PASTE_POSITION_OFFSET = 0.6;
 const UNDO_STACK_LIMIT = 80;
 const LOCAL_MODEL_LIBRARY_STORAGE_KEY = "storyai-3d-director-local-model-library";
-const DIRECTOR_SCENE_STORAGE_KEY = "storyai-3d-director-desk-demo";
+const DIRECTOR_SCENE_STORAGE_KEY = "storyai-3d-director-desk-demo-v2";
 const DIRECTOR_SCENE_STORAGE_KEY_PREFIX = `${DIRECTOR_SCENE_STORAGE_KEY}:`;
 const DEFAULT_UI_STATE: DirectorUiState = {
   viewMode: "director",
@@ -185,6 +187,8 @@ const DEFAULT_UI_STATE: DirectorUiState = {
   directorInspectorMode: "auto",
   transformMode: "translate",
   viewportAspectRatio: "auto",
+  directorViewportAspectRatio: "auto",
+  cameraViewportAspectRatio: "auto",
   viewportRuleOfThirdsEnabled: false,
   viewportPanelsCollapsed: false,
 };
@@ -369,6 +373,8 @@ function extractPersistedDirectorState(state: DirectorRuntimeState): DirectorSta
     directorInspectorMode: state.directorInspectorMode,
     transformMode: state.transformMode,
     viewportAspectRatio: state.viewportAspectRatio,
+    directorViewportAspectRatio: state.directorViewportAspectRatio,
+    cameraViewportAspectRatio: state.cameraViewportAspectRatio,
     viewportRuleOfThirdsEnabled: state.viewportRuleOfThirdsEnabled,
     viewportPanelsCollapsed: state.viewportPanelsCollapsed,
     project: state.project,
@@ -423,6 +429,8 @@ function readPersistedDirectorState(options: DirectorStateOptions = {}): Directo
       transformMode:
         state.transformMode === "rotate" || state.transformMode === "scale" ? state.transformMode : "translate",
       viewportAspectRatio: state.viewportAspectRatio ?? "auto",
+      directorViewportAspectRatio: state.directorViewportAspectRatio ?? state.viewportAspectRatio ?? "auto",
+      cameraViewportAspectRatio: state.cameraViewportAspectRatio ?? state.viewportAspectRatio ?? "auto",
       viewportRuleOfThirdsEnabled: Boolean(state.viewportRuleOfThirdsEnabled),
       viewportPanelsCollapsed: Boolean(state.viewportPanelsCollapsed),
       project: withPersistedLocalAssets(
@@ -1138,6 +1146,8 @@ export const useDirectorStore = create<DirectorStore>((set, get) => {
       commitUiMutation((state) => ({
         ...state,
         viewportAspectRatio: ratio,
+        directorViewportAspectRatio: state.viewMode === "director" ? ratio : state.directorViewportAspectRatio,
+        cameraViewportAspectRatio: state.viewMode === "camera" ? ratio : state.cameraViewportAspectRatio,
       })),
     setViewportRuleOfThirdsEnabled: (enabled) =>
       commitUiMutation((state) => ({
@@ -1158,6 +1168,8 @@ export const useDirectorStore = create<DirectorStore>((set, get) => {
       commitUiMutation((state) => ({
         ...state,
         viewMode: mode,
+        viewportAspectRatio:
+          mode === "camera" ? state.cameraViewportAspectRatio : state.directorViewportAspectRatio,
         project: {
           ...state.project,
           activeCameraId:

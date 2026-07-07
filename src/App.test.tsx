@@ -16,13 +16,13 @@ beforeEach(() => {
   });
 });
 
-it("renders the director desk header and view mode switch", () => {
+it("renders the director desk header without the old view mode switch", () => {
   const { container } = render(<App />);
 
   expect(screen.getByText("3D导演台")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "导演视角" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "机位视角" })).toBeInTheDocument();
-  expect(container.querySelector(".top-bar-center .mode-toggle")).toBeInTheDocument();
+  expect(container.querySelector(".top-bar-center .mode-toggle")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "导演视角" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "机位视角" })).not.toBeInTheDocument();
   expect(screen.queryByLabelText("帮助")).not.toBeInTheDocument();
   expect(screen.getByLabelText("关闭")).toBeInTheDocument();
 });
@@ -85,21 +85,6 @@ it("collapses both side panels from the fullscreen toolbar action", async () => 
   expect(screen.getByLabelText("属性")).toHaveAttribute("aria-hidden", "true");
 });
 
-it("switches from director mode to camera mode", async () => {
-  const user = userEvent.setup();
-  render(<App />);
-
-  const directorButton = screen.getByRole("button", { name: "导演视角" });
-  const cameraButton = screen.getByRole("button", { name: "机位视角" });
-
-  expect(directorButton).toHaveAttribute("aria-pressed", "true");
-  expect(cameraButton).toHaveAttribute("aria-pressed", "false");
-
-  await user.click(cameraButton);
-
-  expect(directorButton).toHaveAttribute("aria-pressed", "false");
-  expect(cameraButton).toHaveAttribute("aria-pressed", "true");
-});
 
 it("supports Cmd/Ctrl+C and Cmd/Ctrl+V to duplicate the selected object", async () => {
   const user = userEvent.setup();

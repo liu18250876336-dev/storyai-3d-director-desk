@@ -449,7 +449,7 @@ it("auto-persists the latest director scene snapshot after scene changes", () =>
   useDirectorStore.getState().addPresetCharacter("female");
   useDirectorStore.getState().updateScene({ backgroundColor: "#151515" });
 
-  const snapshot = localStorage.getItem("storyai-3d-director-desk-demo");
+  const snapshot = localStorage.getItem("storyai-3d-director-desk-demo-v2");
   expect(snapshot).not.toBeNull();
 
   const parsed = JSON.parse(snapshot ?? "{}") as {
@@ -474,7 +474,7 @@ it("keeps persisted director scenes isolated per canvas card instance", () => {
   useDirectorStore.getState().setViewportAspectRatio("16:9");
   useDirectorStore.getState().updateScene({ backgroundColor: "#151515" });
 
-  expect(localStorage.getItem("storyai-3d-director-desk-demo:node_director_a")).not.toBeNull();
+  expect(localStorage.getItem("storyai-3d-director-desk-demo-v2:node_director_a")).not.toBeNull();
 
   useDirectorStore.getState().openScopedScene("node_director_b");
 
@@ -483,7 +483,7 @@ it("keeps persisted director scenes isolated per canvas card instance", () => {
 
   useDirectorStore.getState().updateScene({ backgroundColor: "#303640" });
 
-  expect(localStorage.getItem("storyai-3d-director-desk-demo:node_director_b")).not.toBeNull();
+  expect(localStorage.getItem("storyai-3d-director-desk-demo-v2:node_director_b")).not.toBeNull();
 
   useDirectorStore.getState().openScopedScene("node_director_a");
 
@@ -498,7 +498,7 @@ it("keeps persisted director scenes isolated per canvas card instance", () => {
 
 it("hydrates the initial state from the persisted director scene snapshot", () => {
   localStorage.setItem(
-    "storyai-3d-director-desk-demo",
+    "storyai-3d-director-desk-demo-v2",
     JSON.stringify({
       viewMode: "camera",
       selectedObjectId: "char_default_a",
@@ -551,7 +551,7 @@ it("migrates persisted procedural characters to the built-in UE4 mannequin rig",
   };
 
   localStorage.setItem(
-    "storyai-3d-director-desk-demo",
+    "storyai-3d-director-desk-demo-v2",
     JSON.stringify({
       ...createInitialDirectorState(),
       project: legacyProject,
@@ -585,7 +585,7 @@ it("adds the built-in UE4 mannequin rig to persisted characters that predate rig
   delete legacyCharacter.characterRig;
 
   localStorage.setItem(
-    "storyai-3d-director-desk-demo",
+    "storyai-3d-director-desk-demo-v2",
     JSON.stringify({
       ...createInitialDirectorState(),
       project: legacyProject,

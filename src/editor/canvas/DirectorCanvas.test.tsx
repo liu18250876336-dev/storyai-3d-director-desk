@@ -208,6 +208,7 @@ vi.mock("@react-three/drei", async () => {
       <div data-enabled={String(enabled)} data-testid="orbit-controls" />
     )),
     PerspectiveCamera: () => null,
+    OrthographicCamera: () => null,
     Html: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
     Line: () => null,
     useTexture: () => ({ isTexture: true }),
@@ -258,11 +259,15 @@ it("does not render a full-viewport transform drag layer over the 3D viewport", 
 it("renders only the dark major viewport grid lines", () => {
   render(<App />);
 
-  expect(screen.getByTestId("viewport-grid")).toHaveAttribute("data-cell-thickness", "0");
-  expect(screen.getByTestId("viewport-grid")).toHaveAttribute("data-position", "[0,0.002,0]");
-  expect(screen.getByTestId("viewport-grid")).toHaveAttribute("data-section-color", "#2A4065");
-  expect(screen.getByTestId("viewport-grid")).toHaveAttribute("data-fade-distance", "80");
-  expect(screen.getByTestId("viewport-grid")).toHaveAttribute("data-infinite-grid", "true");
+  const grids = screen.getAllByTestId("viewport-grid");
+  expect(grids).toHaveLength(2);
+  grids.forEach((grid) => {
+    expect(grid).toHaveAttribute("data-cell-thickness", "0");
+    expect(grid).toHaveAttribute("data-position", "[0,0.002,0]");
+    expect(grid).toHaveAttribute("data-section-color", "#2A4065");
+    expect(grid).toHaveAttribute("data-fade-distance", "80");
+    expect(grid).toHaveAttribute("data-infinite-grid", "true");
+  });
 });
 
 it("keeps the viewport grid slightly above the configured ground plane", () => {
@@ -279,7 +284,9 @@ it("keeps the viewport grid slightly above the configured ground plane", () => {
 
   render(<App />);
 
-  expect(screen.getByTestId("viewport-grid")).toHaveAttribute("data-position", "[0,1.502,0]");
+  screen.getAllByTestId("viewport-grid").forEach((grid) => {
+    expect(grid).toHaveAttribute("data-position", "[0,1.502,0]");
+  });
 });
 
 it("opens the scene inspector when users click empty 3D viewport space", () => {
@@ -299,39 +306,138 @@ it("opens the scene inspector when users click empty 3D viewport space", () => {
   expect(screen.getByLabelText("场景缩放")).toBeInTheDocument();
 });
 
-it("renders the viewport aspect ratio overlay when a non-auto frame is selected", () => {
+it("marks the selected viewport pane active and syncs the editor view mode", () => {
+  render(<App />);
+
+  const directorPane = screen.getByRole("region", { name: "导演视角视口" });
+  const cameraPane = screen.getByRole("region", { name: "机位视角视口" });
+
+  expect(directorPane).toHaveClass("is-active");
+  expect(cameraPane).not.toHaveClass("is-active");
+
+  fireEvent.pointerDown(cameraPane);
+
+  expect(cameraPane).toHaveClass("is-active");
+  expect(directorPane).not.toHaveClass("is-active");
+  expect(useDirectorStore.getState().viewMode).toBe("camera");
+});
+
+it("changes only the selected viewport aspect ratio", () => {
+  useDirectorStore.setState({
+    ...useDirectorStore.getState(),
+    viewMode: "director",
+    viewportAspectRatio: "auto",
+    directorViewportAspectRatio: "auto",
+    cameraViewportAspectRatio: "4:3",
+  });
+
+  useDirectorStore.getState().setViewportAspectRatio("9:16");
+
+  expect(useDirectorStore.getState().directorViewportAspectRatio).toBe("9:16");
+  expect(useDirectorStore.getState().cameraViewportAspectRatio).toBe("4:3");
+
+  useDirectorStore.getState().setViewMode("camera");
+  useDirectorStore.getState().setViewportAspectRatio("1:1");
+
+  expect(useDirectorStore.getState().directorViewportAspectRatio).toBe("9:16");
+  expect(useDirectorStore.getState().cameraViewportAspectRatio).toBe("1:1");
+});
+
+it("resizes the two viewport panes from the center splitter", () => {
+  render(<App />);
+
+  const frame = document.querySelector(".dual-viewport-frame") as HTMLElement;
+  const splitter = screen.getByRole("separator", { name: "调整导演视角和机位视角宽度" });
+
+  vi.spyOn(frame, "getBoundingClientRect").mockReturnValue({
+    bottom: 600,
+    height: 600,
+    left: 0,
+    right: 1000,
+    top: 0,
+    width: 1000,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  } as DOMRect);
+
+  fireEvent.pointerDown(splitter, { clientX: 500, pointerId: 1 });
+  fireEvent.pointerMove(window, { clientX: 700, pointerId: 1 });
+  fireEvent.pointerUp(window, { pointerId: 1 });
+
+  expect(frame).toHaveStyle({ "--director-pane-percent": "70%" });
+  expect(splitter).toHaveAttribute("aria-valuenow", "70");
+
+  fireEvent.keyDown(splitter, { key: "ArrowLeft" });
+
+  expect(frame).toHaveStyle({ "--director-pane-percent": "65%" });
+  expect(splitter).toHaveAttribute("aria-valuenow", "65");
+});
+
+it("renders independent aspect ratio overlays for the two viewport panes", () => {
   useDirectorStore.setState({
     ...useDirectorStore.getState(),
     viewportAspectRatio: "9:16",
+    directorViewportAspectRatio: "9:16",
+    cameraViewportAspectRatio: "4:3",
   });
 
   render(<App />);
 
-  expect(screen.getByLabelText("视口画幅框")).toBeInTheDocument();
-  expect(screen.getAllByLabelText("视口画幅遮罩")).toHaveLength(4);
-  expect(screen.getByLabelText("视口画幅框")).toHaveAttribute("data-aspect-ratio", "9:16");
+  const directorPane = screen.getByRole("region", { name: "导演视角视口" });
+  const cameraPane = screen.getByRole("region", { name: "机位视角视口" });
+
+  expect(within(directorPane).getByLabelText("视口画幅框")).toHaveAttribute("data-aspect-ratio", "9:16");
+  expect(within(cameraPane).getByLabelText("视口画幅框")).toHaveAttribute("data-aspect-ratio", "4:3");
 });
 
 it("toggles the viewport rule-of-thirds guide from the aspect frame button", () => {
   useDirectorStore.setState({
     ...useDirectorStore.getState(),
     viewportAspectRatio: "16:9",
+    directorViewportAspectRatio: "16:9",
+    cameraViewportAspectRatio: "16:9",
     viewportRuleOfThirdsEnabled: false,
   });
 
   render(<App />);
 
-  const guideToggle = screen.getByRole("button", { name: "开启九宫格辅助线" });
+  const guideToggle = screen.getAllByRole("button", { name: "开启九宫格辅助线" })[0];
   fireEvent.click(guideToggle);
 
   expect(useDirectorStore.getState().viewportRuleOfThirdsEnabled).toBe(true);
-  expect(screen.getByLabelText("九宫格辅助线")).toBeInTheDocument();
+  expect(screen.getAllByLabelText("九宫格辅助线")).toHaveLength(2);
+});
+
+it("shows director view controls and switches to fixed view directions", () => {
+  render(<App />);
+  mockCameraPositionSet.mockClear();
+
+  expect(screen.getByRole("group", { name: "导演视角切换" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "透视" })).toHaveClass("is-active");
+
+  fireEvent.click(screen.getByRole("button", { name: "前" }));
+
+  expect(mockCameraPositionSet).toHaveBeenCalledWith(0, 1.05, expect.closeTo(5.423099, 5));
+});
+
+it("shows the active camera name in the camera viewport selector", () => {
+  const initialCameraId = useDirectorStore.getState().project.activeCameraId;
+  const nextCameraId = useDirectorStore.getState().addCameraShot();
+
+  render(<App />);
+
+  expect(screen.getByLabelText("选择机位")).toHaveValue(nextCameraId);
+
+  fireEvent.change(screen.getByLabelText("选择机位"), { target: { value: initialCameraId } });
+
+  expect(useDirectorStore.getState().project.activeCameraId).toBe(initialCameraId);
 });
 
 it("renders the native 3D viewport gizmo in an overlay canvas above the aspect mask", () => {
   render(<App />);
 
-  expect(screen.getAllByTestId("mock-r3f-canvas")).toHaveLength(2);
+  expect(screen.getAllByTestId("mock-r3f-canvas")).toHaveLength(3);
   expect(screen.getByLabelText("3D视口原生坐标控件")).toContainElement(screen.getByTestId("native-gizmo-helper"));
   expect(screen.getByTestId("native-gizmo-helper")).toHaveAttribute("data-alignment", "center-center");
   expect(screen.getByTestId("native-gizmo-helper")).toHaveAttribute("data-margin", "[0,0]");
@@ -351,7 +457,7 @@ it("offsets the native viewport gizmo inward when overlay side panels are open",
   const gizmo = screen.getByLabelText("3D视口原生坐标控件");
 
   expect(gizmo).toHaveStyle({
-    right: "320px",
+    right: "20px",
   });
 });
 
@@ -371,6 +477,8 @@ it("captures screenshots using the selected viewport aspect ratio crop", async (
   useDirectorStore.setState({
     ...useDirectorStore.getState(),
     viewportAspectRatio: "9:16",
+    directorViewportAspectRatio: "9:16",
+    cameraViewportAspectRatio: "9:16",
   });
 
   const originalCreateElement = document.createElement.bind(document);
@@ -408,6 +516,8 @@ it("draws visible character name labels into viewport screenshots", async () => 
   useDirectorStore.setState({
     ...useDirectorStore.getState(),
     viewportAspectRatio: "16:9",
+    directorViewportAspectRatio: "16:9",
+    cameraViewportAspectRatio: "16:9",
   });
 
   const originalCreateElement = document.createElement.bind(document);
@@ -458,6 +568,8 @@ it("does not draw character name labels into screenshots when scene labels are h
       },
     },
     viewportAspectRatio: "16:9",
+    directorViewportAspectRatio: "16:9",
+    cameraViewportAspectRatio: "16:9",
   });
 
   const originalCreateElement = document.createElement.bind(document);
@@ -514,6 +626,8 @@ it("captures screenshots from the same safe-area frame shown by the aspect overl
   useDirectorStore.setState({
     ...useDirectorStore.getState(),
     viewportAspectRatio: "16:9",
+    directorViewportAspectRatio: "16:9",
+    cameraViewportAspectRatio: "16:9",
     viewportPanelsCollapsed: false,
   });
 
@@ -543,9 +657,9 @@ it("captures screenshots from the same safe-area frame shown by the aspect overl
     source: "capture-panel",
   });
 
-  const expectedFrame = getViewportAspectFrameRect("16:9", 1000, 700, 124, {
-    left: 220,
-    right: 300,
+  const expectedFrame = getViewportAspectFrameRect("16:9", 1000, 700, 40, {
+    left: 0,
+    right: 0,
     top: 0,
     bottom: 0,
   });
@@ -568,6 +682,8 @@ it("captures every four-view screenshot using the selected viewport aspect ratio
   useDirectorStore.setState({
     ...useDirectorStore.getState(),
     viewportAspectRatio: "4:3",
+    directorViewportAspectRatio: "4:3",
+    cameraViewportAspectRatio: "4:3",
   });
 
   const originalCreateElement = document.createElement.bind(document);

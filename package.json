@@ -1,4 +1,4 @@
-﻿{
+{
     "name":  "storyai-3d-director-desk-demo",
     "version":  "0.0.1",
     "description":  "A browser-based 3D director desk demo built with React, Vite, and Three.js.",
